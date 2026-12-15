@@ -21,10 +21,13 @@ function safeEqual(a: string, b: string): boolean {
 function isUsableMac(mac: string): boolean {
   if (!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(mac)) return false;
   const normalized = mac.toUpperCase();
-  if (normalized === "FF:FF:FF:FF:FF:FF" || normalized.startsWith("00:00:5E:")) return false;
-  // Locally administered/randomized BSSIDs are generally not stable lookup identifiers.
+  if (normalized === "00:00:00:00:00:00" ||
+      normalized === "FF:FF:FF:FF:FF:FF" ||
+      normalized.startsWith("00:00:5E:")) return false;
+  // Accept locally administered BSSIDs too; some legitimate APs use them.
+  // A BSSID must still be an individual (unicast) MAC address.
   const firstOctet = Number.parseInt(normalized.slice(0, 2), 16);
-  return (firstOctet & 0x02) === 0;
+  return (firstOctet & 0x01) === 0;
 }
 
 Deno.serve(async (req) => {
@@ -66,28 +69,39 @@ Deno.serve(async (req) => {
     .filter((ap) => Number.isFinite(ap.signalStrength) && ap.signalStrength <= -10 && ap.signalStrength >= -128)
     .slice(0, 20);
 
-  if (accessPoints.length < 2) {
+  if (accessPoints.length < 1) {
     return json(422, {
-      error: "At least two usable stationary Wi-Fi access points are required",
-      usable_access_points: accessPoints.length,
+      error: "No usable Wi-Fi access points were supplied",
+      usable_access_points: 0,
+      hint: "At least one valid unicast BSSID is required. A single AP may still be unknown to beaconDB.",
     });
   }
 
   // beaconDB is a free, experimental, community-maintained Wi-Fi geolocation database.
   // Disable IP fallback so we do not mistake an ISP-level estimate for Wi-Fi positioning.
-  const geoResponse = await fetch("https://api.beacondb.net/v1/geolocate", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "User-Agent": "SmartGlassesCapstone/1.0 (Wi-Fi geolocation; contact: project-maintainer)",
-    },
-    body: JSON.stringify({
-      considerIp: false,
-      wifiAccessPoints: accessPoints,
-    }),
-  });
-
-  const geoResult = await geoResponse.json().catch(() => ({}));
+  let geoResponse: Response;
+  let geoResult: any = {};
+  try {
+    geoResponse = await fetch("https://api.beacondb.net/v1/geolocate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "SmartGlassesCapstone/1.0 (Wi-Fi geolocation)",
+      },
+      body: JSON.stringify({
+        considerIp: false,
+        wifiAccessPoints: accessPoints,
+      }),
+      signal: AbortSignal.timeout(12000),
+    });
+    geoResult = await geoResponse.json().catch(() => ({}));
+  } catch (error) {
+    return json(502, {
+      error: "Could not reach beaconDB",
+      details: error instanceof Error ? error.message : String(error),
+      usable_access_points: accessPoints.length,
+    });
+  }
   if (!geoResponse.ok || !geoResult.location) {
     return json(geoResponse.status === 404 ? 422 : 502, {
       error: "beaconDB could not determine a location from these Wi-Fi access points",
