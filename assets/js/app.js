@@ -561,6 +561,12 @@ function attachBaseMaps(map, main) {
 }
 // ===== MAP PROVIDERS END =====
 
+// The dashboard rebuilds its maps on every data refresh (30 s timer + Realtime updates).
+// Remember the view the user chose (pan/zoom) so a refresh does not throw them back to the default.
+// Until the user touches the map it keeps following the latest location, as before.
+const mapUserView = { main: null, mini: null };
+
+
 function initMap(main = false) {
   if (!window.L) return;
   const element = $(main ? 'mainMap' : 'miniMap');
@@ -573,6 +579,7 @@ function initMap(main = false) {
       if (main) state.map = null;
       else state.miniMap = null;
     }
+    mapUserView[main ? 'main' : 'mini'] = null;   // signed out / no device: forget the remembered view
     renderMapEmpty(element);
     return;
   }
@@ -580,7 +587,15 @@ function initMap(main = false) {
   const existing = main ? state.map : state.miniMap;
   if (existing) existing.remove();
 
+  const viewKey = main ? 'main' : 'mini';
+  const savedView = mapUserView[viewKey];
   const map = L.map(element, { zoomControl: main }).setView([location.latitude, location.longitude], 16);
+  if (savedView) map.setView(savedView.center, savedView.zoom, { animate: false });
+  let userInteracted = Boolean(savedView);
+  map.on('dragstart zoomstart', () => { userInteracted = true; });
+  map.on('moveend', () => {
+    if (userInteracted) mapUserView[viewKey] = { center: map.getCenter(), zoom: map.getZoom() };
+  });
   attachBaseMaps(map, main);   // Mapbox Satellite Streets + OSM fallback (see MAP PROVIDERS above)
 
   const history = state.locations.slice().reverse().map(item => [Number(item.latitude), Number(item.longitude)]);
@@ -596,7 +611,7 @@ function initMap(main = false) {
     fillOpacity: 1
   }).addTo(map);
 
-  latest.bindPopup(`<b>${esc(currentDeviceName())}</b><br>${esc(fmtAgo(recordTime(location)))}`).openPopup();
+  latest.bindPopup(`<b>${esc(currentDeviceName())}</b><br>${esc(fmtAgo(recordTime(location)))}`, { autoPan: !savedView }).openPopup();
 
   if (main) {
     state.events.slice(0, 6).forEach(event => {
