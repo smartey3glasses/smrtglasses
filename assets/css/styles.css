@@ -492,21 +492,49 @@ body.dark-mode .login-view {
   }
 }
 
-/* Map providers: Mapbox logo, readable attribution, mobile-friendly layer selector */
+/* Map providers: compact credits ("i" button), small Mapbox logo, mobile-friendly layer selector */
 .mapbox-logo-control {
   display: inline-block;
   margin: 0 0 6px 6px !important;
-  padding: 2px 6px;
+  padding: 1px 5px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, .85);
+  background: rgba(255, 255, 255, .8);
   color: #111;
-  font: 700 12px/1.4 var(--font);
+  font: 700 10px/1.4 var(--font);
   text-decoration: none;
 }
-.mapbox-logo-control img { display: block; height: 18px; width: auto; }
-.leaflet-control-attribution { max-width: 100%; font-size: 11px; line-height: 1.4; }
+.mapbox-logo-control img { display: block; height: 12px; width: auto; }
+.leaflet-control-attribution.attribution-compact {
+  position: relative;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  margin: 0 6px 6px 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .85);
+  font-size: 0;                      /* hides the credit text while collapsed */
+  cursor: pointer;
+}
+.leaflet-control-attribution.attribution-compact::before {
+  content: 'i';
+  display: block;
+  width: 22px;
+  height: 22px;
+  color: #0b5d8f;
+  font: 700 13px/22px var(--font);
+  text-align: center;
+}
+.leaflet-control-attribution.attribution-compact.attribution-compact-open {
+  width: auto;
+  height: auto;
+  max-width: min(86vw, 420px);
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.leaflet-control-attribution.attribution-compact.attribution-compact-open::before { display: none; }
 .leaflet-control-attribution a { color: #0b5d8f; }
 .leaflet-control-layers { font-size: 13px; max-width: min(78vw, 320px); }
-@media (max-width: 700px) {
-  .leaflet-control-attribution { font-size: 10px; }
-}
