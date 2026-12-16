@@ -90,6 +90,18 @@ function fmtDate(iso) {
   });
 }
 
+// Same as fmtDate but with seconds - used by Location history so 10-second samples are distinguishable.
+function fmtDateSec(iso) {
+  if (!iso) return 'No update';
+  return new Date(iso).toLocaleString('en-PH', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit'
+  });
+}
+
 function toast(message) {
   $('toast').textContent = message;
   $('toast').classList.add('show');
@@ -350,7 +362,7 @@ function renderLocations() {
     const source = location.source ? String(location.source).toUpperCase() : 'GPS';
     const accuracy = Number.isFinite(Number(location.accuracy_m)) && location.accuracy_m !== null
       ? `±${Math.round(Number(location.accuracy_m))} m` : 'Not available';
-    return `<tr><td>${esc(fmtDate(recordTime(location)))}</td><td>${Number(location.latitude).toFixed(5)}, ${Number(location.longitude).toFixed(5)}</td><td>${esc(source)}</td><td>${esc(accuracy)}</td></tr>`;
+    return `<tr><td>${esc(fmtDateSec(recordTime(location)))}</td><td>${Number(location.latitude).toFixed(5)}, ${Number(location.longitude).toFixed(5)}</td><td>${esc(source)}</td><td>${esc(accuracy)}</td></tr>`;
   }).join('') || '<tr><td colspan="4">No location history available.</td></tr>'}</tbody></table>`;
 }
 
