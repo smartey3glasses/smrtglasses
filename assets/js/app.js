@@ -559,6 +559,21 @@ function attachBaseMaps(map, main) {
   });
   return ctx;
 }
+// Credits (Mapbox + OpenStreetMap) stay in the page as required by their terms, but collapsed to a
+// small "i" button so they do not cover the map. Tap/click it to read or follow the credit links.
+function addCompactAttribution(map) {
+  const control = L.control.attribution({ prefix: false, position: 'bottomright' }).addTo(map);
+  const el = control.getContainer();
+  el.classList.add('attribution-compact');
+  el.setAttribute('role', 'button');
+  el.setAttribute('aria-label', 'Map credits');
+  L.DomEvent.disableClickPropagation(el);
+  L.DomEvent.on(el, 'click', event => {
+    if (event.target.closest && event.target.closest('a')) return;   // let credit links open normally
+    el.classList.toggle('attribution-compact-open');
+  });
+  map.on('movestart click', () => el.classList.remove('attribution-compact-open'));
+}
 // ===== MAP PROVIDERS END =====
 
 // The dashboard rebuilds its maps on every data refresh (30 s timer + Realtime updates).
@@ -589,13 +604,14 @@ function initMap(main = false) {
 
   const viewKey = main ? 'main' : 'mini';
   const savedView = mapUserView[viewKey];
-  const map = L.map(element, { zoomControl: main }).setView([location.latitude, location.longitude], 16);
+  const map = L.map(element, { zoomControl: main, attributionControl: false }).setView([location.latitude, location.longitude], 16);
   if (savedView) map.setView(savedView.center, savedView.zoom, { animate: false });
   let userInteracted = Boolean(savedView);
   map.on('dragstart zoomstart', () => { userInteracted = true; });
   map.on('moveend', () => {
     if (userInteracted) mapUserView[viewKey] = { center: map.getCenter(), zoom: map.getZoom() };
   });
+  addCompactAttribution(map);
   attachBaseMaps(map, main);   // Mapbox Satellite Streets + OSM fallback (see MAP PROVIDERS above)
 
   const history = state.locations.slice().reverse().map(item => [Number(item.latitude), Number(item.longitude)]);
