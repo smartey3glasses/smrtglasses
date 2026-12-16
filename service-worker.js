@@ -1,4 +1,4 @@
-const CACHE_NAME = 'smart-eyeglasses-organized-shell-v18';
+const CACHE_NAME = 'smart-eyeglasses-organized-shell-v19';
 
 const APP_SHELL = [
   './',
