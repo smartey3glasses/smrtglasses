@@ -385,6 +385,182 @@ function renderMapEmpty(element) {
   element.innerHTML = '<div class="empty">Waiting for the glasses to report a location.</div>';
 }
 
+// ===== MAP PROVIDERS START =====
+// Base-map tiles for the Leaflet maps (dashboard mini-map + main location map).
+//   Primary : Mapbox Satellite Streets (hybrid) raster tiles, via L.tileLayer.
+//   Fallback: OpenStreetMap standard tiles. OSM is always available.
+// Only the tile imagery changes. Markers, route polyline, obstacle markers, popups,
+// Supabase queries and Realtime updates are untouched.
+//
+// Automatic fallback: Mapbox tile images cannot expose their HTTP status (401/403/429)
+// to JavaScript, so we count consecutive tile errors instead. Any successful tile resets
+// the counter. After MAP_PROVIDER.errorThreshold consecutive errors every open map is
+// switched to OSM in place (same center/zoom, same markers). The switch only ever goes
+// Mapbox -> OSM, so it cannot loop. Mapbox is retried only when the user picks it in the
+// layer selector, or on a later browser session after retryAfterMs.
+// Token/style come from assets/js/config.js (public "pk." token, safe for the browser).
+const MAP_PROVIDER = {
+  mapboxToken: window.MAPBOX_ACCESS_TOKEN || '',
+  mapboxStyle: window.MAPBOX_STYLE || 'mapbox/satellite-streets-v12',
+  errorThreshold: 6,                // consecutive Mapbox tile errors before falling back
+  retryAfterMs: 30 * 60 * 1000,     // skip Mapbox this long after a failure (this browser session)
+  failureKey: 'smartGlassesMapboxFailedAt'
+};
+
+const MAPBOX_ATTRIBUTION = '© <a href="https://www.mapbox.com/about/maps/" target="_blank" rel="noopener">Mapbox</a> ' +
+  '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> ' +
+  '<strong><a href="https://www.mapbox.com/map-feedback/" target="_blank" rel="noopener">Improve this map</a></strong>';
+const OSM_ATTRIBUTION = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
+
+const mapProviderState = {
+  choice: 'mapbox',                 // what the user wants: 'mapbox' | 'osm'
+  errors: 0,                        // consecutive Mapbox tile errors
+  failedAt: readMapboxFailure(),    // timestamp when Mapbox was given up on (0 = working)
+  contexts: new Set()               // one entry per live Leaflet map
+};
+
+function readMapboxFailure() {
+  try {
+    const at = Number(sessionStorage.getItem(MAP_PROVIDER.failureKey));
+    return at && Date.now() - at < MAP_PROVIDER.retryAfterMs ? at : 0;
+  } catch (error) {
+    return 0;
+  }
+}
+
+function writeMapboxFailure(at) {
+  try {
+    if (at) sessionStorage.setItem(MAP_PROVIDER.failureKey, String(at));
+    else sessionStorage.removeItem(MAP_PROVIDER.failureKey);
+  } catch (error) { /* storage blocked: fallback still works for this page view */ }
+}
+
+function createMapboxLayer() {
+  // Mapbox Static Tiles API, 512 px tiles: Leaflet needs tileSize 512 and zoomOffset -1.
+  const layer = L.tileLayer(
+    `https://api.mapbox.com/styles/v1/${MAP_PROVIDER.mapboxStyle}/tiles/512/{z}/{x}/{y}?access_token=${MAP_PROVIDER.mapboxToken}`,
+    { tileSize: 512, zoomOffset: -1, minZoom: 1, maxZoom: 19, attribution: MAPBOX_ATTRIBUTION }
+  );
+  layer.on('tileload', () => { mapProviderState.errors = 0; });
+  layer.on('tileerror', onMapboxTileError);
+  return layer;
+}
+
+function createOsmLayer() {
+  return L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: OSM_ATTRIBUTION
+  });
+}
+
+function onMapboxTileError() {
+  if (mapProviderState.failedAt) return;                 // already on OSM
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return; // offline: OSM would fail too
+  mapProviderState.errors += 1;
+  if (mapProviderState.errors >= MAP_PROVIDER.errorThreshold) fallbackToOsm();
+}
+
+function fallbackToOsm() {
+  if (mapProviderState.failedAt) return;                 // never switch twice -> no loop
+  mapProviderState.failedAt = Date.now();
+  mapProviderState.errors = 0;
+  writeMapboxFailure(mapProviderState.failedAt);
+  console.warn('[MAP] Mapbox tiles are not loading. Switched to OpenStreetMap.');
+  mapProviderState.contexts.forEach(switchContextToOsm);
+  if (typeof toast === 'function') toast('Satellite map unavailable. Showing the standard map.');
+}
+
+// Swap layers in place: no setView, so center, zoom, markers, polyline and popups stay as they are.
+function switchContextToOsm(ctx) {
+  if (ctx.removed || !ctx.mapbox) return;
+  ctx.switching = true;
+  try {
+    if (ctx.map.hasLayer(ctx.mapbox)) ctx.map.removeLayer(ctx.mapbox);
+    if (!ctx.map.hasLayer(ctx.osm)) ctx.osm.addTo(ctx.map);
+  } finally {
+    ctx.switching = false;
+  }
+  renderMapSelector(ctx);
+}
+
+// Rebuild the selector so it never claims a failed Mapbox layer is working.
+function renderMapSelector(ctx) {
+  if (!ctx.control) return;
+  ctx.control.removeLayer(ctx.mapbox);
+  ctx.control.removeLayer(ctx.osm);
+  const unavailable = Boolean(mapProviderState.failedAt);
+  ctx.control.addBaseLayer(ctx.mapbox, unavailable ? 'Satellite Hybrid (Mapbox) - unavailable, tap to retry' : 'Satellite Hybrid (Mapbox)');
+  ctx.control.addBaseLayer(ctx.osm, 'Standard Street Map (OpenStreetMap)');
+}
+
+// Mapbox wordmark. Put Mapbox's official logo at assets/images/mapbox-logo.svg;
+// until it exists the control shows the text "mapbox" so the credit is never missing.
+const MapboxLogoControl = L.Control.extend({
+  options: { position: 'bottomleft' },
+  onAdd() {
+    const link = L.DomUtil.create('a', 'mapbox-logo-control');
+    link.href = 'https://www.mapbox.com/';
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.setAttribute('aria-label', 'Mapbox');
+    const img = L.DomUtil.create('img', '', link);
+    img.src = 'assets/images/mapbox-logo.svg';
+    img.alt = 'Mapbox';
+    img.onerror = () => { img.remove(); link.textContent = 'mapbox'; };
+    L.DomEvent.disableClickPropagation(link);
+    return link;
+  }
+});
+
+// Adds the base map(s) to a freshly created Leaflet map. Selector only on the main map.
+function attachBaseMaps(map, main) {
+  const hasMapbox = Boolean(MAP_PROVIDER.mapboxToken);
+  const ctx = {
+    map, main, removed: false, switching: false, control: null,
+    mapbox: hasMapbox ? createMapboxLayer() : null,
+    osm: createOsmLayer()
+  };
+
+  const logo = new MapboxLogoControl();
+  if (ctx.mapbox) {
+    ctx.mapbox.on('add', () => logo.addTo(map));
+    ctx.mapbox.on('remove', () => logo.remove());
+  }
+
+  const useMapbox = hasMapbox && mapProviderState.choice === 'mapbox' && !mapProviderState.failedAt;
+  (useMapbox ? ctx.mapbox : ctx.osm).addTo(map);
+
+  if (main && hasMapbox) {
+    ctx.control = L.control.layers(null, null, { position: 'topright', collapsed: true }).addTo(map);
+    renderMapSelector(ctx);
+  }
+
+  // Remember what the user picked. Picking Mapbox again after a failure is a controlled retry.
+  map.on('baselayerchange', event => {
+    if (ctx.switching) return;                           // automatic fallback, not a user choice
+    if (event.layer === ctx.mapbox) {
+      mapProviderState.choice = 'mapbox';
+      if (mapProviderState.failedAt) {
+        mapProviderState.failedAt = 0;
+        mapProviderState.errors = 0;
+        writeMapboxFailure(0);
+        renderMapSelector(ctx);
+      }
+    } else if (event.layer === ctx.osm) {
+      mapProviderState.choice = 'osm';
+    }
+  });
+
+  // map.remove() fires 'unload': drop our reference so destroyed maps are not kept alive.
+  mapProviderState.contexts.add(ctx);
+  map.on('unload', () => {
+    ctx.removed = true;
+    mapProviderState.contexts.delete(ctx);
+  });
+  return ctx;
+}
+// ===== MAP PROVIDERS END =====
+
 function initMap(main = false) {
   if (!window.L) return;
   const element = $(main ? 'mainMap' : 'miniMap');
@@ -405,10 +581,7 @@ function initMap(main = false) {
   if (existing) existing.remove();
 
   const map = L.map(element, { zoomControl: main }).setView([location.latitude, location.longitude], 16);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '© OpenStreetMap'
-  }).addTo(map);
+  attachBaseMaps(map, main);   // Mapbox Satellite Streets + OSM fallback (see MAP PROVIDERS above)
 
   const history = state.locations.slice().reverse().map(item => [Number(item.latitude), Number(item.longitude)]);
   if (history.length > 1) {

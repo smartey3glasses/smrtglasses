@@ -491,3 +491,22 @@ body.dark-mode .login-view {
     min-height: 420px;
   }
 }
+
+/* Map providers: Mapbox logo, readable attribution, mobile-friendly layer selector */
+.mapbox-logo-control {
+  display: inline-block;
+  margin: 0 0 6px 6px !important;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, .85);
+  color: #111;
+  font: 700 12px/1.4 var(--font);
+  text-decoration: none;
+}
+.mapbox-logo-control img { display: block; height: 18px; width: auto; }
+.leaflet-control-attribution { max-width: 100%; font-size: 11px; line-height: 1.4; }
+.leaflet-control-attribution a { color: #0b5d8f; }
+.leaflet-control-layers { font-size: 13px; max-width: min(78vw, 320px); }
+@media (max-width: 700px) {
+  .leaflet-control-attribution { font-size: 10px; }
+}
